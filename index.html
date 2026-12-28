@@ -52,6 +52,11 @@ label{display:block;font-weight:600;font-size:15px;margin-bottom:4px}
 .campo i{font-style:normal;color:var(--suave);flex:none}
 .campo input{flex:1;width:100%;min-width:0;height:100%;border:0;background:none;outline:0;box-shadow:none;font-size:18px;font-weight:600;-webkit-appearance:none;appearance:none;padding:0}
 .campo input[type=date]{font-size:16px;text-align:left}
+.campo.seg{padding:4px;gap:4px;position:relative}
+.campo.seg input{position:absolute;opacity:0;width:1px;height:1px;flex:none}
+.campo.seg label{flex:1;height:100%;margin:0;display:grid;place-items:center;border-radius:7px;font-size:16px;color:var(--suave);cursor:pointer}
+.campo.seg input:checked+label{background:var(--verde);color:#fff}
+#km-dica{margin-top:-2px;min-height:20px}
 input::placeholder{color:#74857e;font-weight:400;opacity:1}
 .dica{font-size:14px;color:var(--suave);margin-top:4px}
 .falta{color:var(--erro);font-size:14px;font-weight:600;margin-top:3px}
@@ -119,7 +124,7 @@ dialog .acoes .bt{flex:1}
 <div id="app">
   <header>
     <div><h1>Meu Consumo</h1><p id="qtd"></p></div>
-    <div class="geral"><b id="g-media">–</b> <span>km/L</span><small>média geral</small></div>
+    <div class="geral"><b id="g-media">–</b> <span>km/L</span><small id="g-tipo">média geral</small></div>
   </header>
 
   <main>
@@ -130,7 +135,9 @@ dialog .acoes .bt{flex:1}
         <div><label for="posto">Posto</label><div class="campo"><input id="posto" list="postos" maxlength="60" placeholder="Nome" autocapitalize="words"></div><p class="falta" hidden></p><datalist id="postos"></datalist></div>
         <div><label for="valor">Valor do litro</label><div class="campo"><i>R$</i><input id="valor" inputmode="decimal" placeholder="0,00"></div><p class="falta" hidden></p></div>
         <div><label for="litros">Total de litros</label><div class="campo"><input id="litros" inputmode="decimal" placeholder="0,00"><i>L</i></div><p class="falta" hidden></p></div>
-        <div class="todo"><label for="painel">Km do painel</label><div class="campo"><input id="painel" inputmode="decimal" placeholder="Número total que aparece no painel" aria-describedby="km-dica"><i>km</i></div><p class="falta" hidden></p><p class="dica" id="km-dica" aria-live="polite"></p></div>
+        <div><label for="painel">Km do painel</label><div class="campo"><input id="painel" inputmode="decimal" placeholder="Total" aria-describedby="km-dica"><i>km</i></div><p class="falta" hidden></p></div>
+        <div role="radiogroup" aria-labelledby="tq"><label id="tq" for="cheio">Tanque</label><div class="campo seg"><input type="radio" name="tanque" id="cheio"><label for="cheio">Cheio</label><input type="radio" name="tanque" id="parcial"><label for="parcial">Parcial</label></div><p class="falta" hidden></p></div>
+        <p class="dica todo" id="km-dica" aria-live="polite"></p>
         <div class="visor" aria-live="polite">
           <div><span>Total pago</span><b id="v-total">R$ 0,00</b></div>
           <div><span>Média</span><b id="v-media">– km/L</b></div>
@@ -166,7 +173,7 @@ dialog .acoes .bt{flex:1}
 "use strict";
 const CHAVE = "meu_consumo_dados";
 const $ = id => document.getElementById(id);
-const CAMPOS = ["data", "posto", "valor", "litros", "painel"];
+const CAMPOS = ["data", "posto", "valor", "litros", "painel", "cheio"];
 
 /* ---------- números, datas e texto ---------- */
 const fmt = (n, c = 2) => n.toLocaleString("pt-BR", {minimumFractionDigits: c, maximumFractionDigits: c});
@@ -200,7 +207,7 @@ function limpar(r) {
   const valor = Number(r.valor), litros = Number(r.litros), opc = x => x == null ? null : Number(x), km = opc(r.km), painel = opc(r.painel);
   if (painel !== null && !(painel > 0 && isFinite(painel))) return null;
   if (!(valor > 0 && isFinite(valor) && litros > 0 && isFinite(litros)) || (km !== null && !(km > 0 && isFinite(km)))) return null;
-  return {id: String(r.id || novoId()), data: r.data, posto: String(r.posto || "Sem nome").slice(0, 60), valor, litros, painel, km, criado: Number(r.criado) || 0};
+  return {id: String(r.id || novoId()), data: r.data, posto: String(r.posto || "Sem nome").slice(0, 60), valor, litros, painel, km, cheio: r.cheio !== false, criado: Number(r.criado) || 0};
 }
 function novoId() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
 function carregar() {
@@ -211,7 +218,7 @@ function carregar() {
 }
 let regs = carregar(), editando = null, tela = "novo";
 function gravar(novos) {
-  try { localStorage.setItem(CHAVE, JSON.stringify({programa: "meu-consumo", versao: 2, registros: novos})); }
+  try { localStorage.setItem(CHAVE, JSON.stringify({programa: "meu-consumo", versao: 3, registros: novos})); }
   catch (e) { perguntar("Não foi possível salvar", "O navegador não deixou guardar os dados. Abra o programa pelo link, fora da janela anônima, e tente de novo.", "Entendi", false, true); return false; }
   regs = novos; pintar(); return true;
 }
@@ -219,20 +226,43 @@ const porData = l => [...l].sort((a, b) => a.data.localeCompare(b.data) || (a.pa
 const ordem = () => porData(regs).reverse();
 const total = r => Math.round(r.valor * r.litros * 100) / 100;
 const soma = (l, f) => l.reduce((s, r) => s + f(r), 0);
-// Compara cada km do painel com o anterior. Se um abastecimento do meio ficou sem km,
-// os litros dele entram na conta do próximo que tiver. Devolve id -> {km, litros, custo, media, desde}.
-// (r.km é a distância digitada na primeira versão do programa.)
-function trechos(l) {
-  const m = new Map(); let ant = null, litros = 0, custo = 0;
+// Km rodados entre uma leitura do painel e a anterior: id -> {km, desde}.
+function rodados(l) {
+  const m = new Map(); let ant = null;
   for (const r of porData(l)) {
-    litros += r.litros; custo += total(r);
-    if (!r.painel && !r.km) continue;
-    const km = r.painel && ant ? r.painel - ant.painel : r.km;
-    if (r.painel && ant) m.set(r.id, {km, litros, custo, media: km / litros, desde: ant});
-    else if (km) m.set(r.id, {km, litros: r.litros, custo: total(r), media: km / r.litros});
-    ant = r.painel ? r : null; litros = custo = 0;
+    if (r.painel) { if (ant) m.set(r.id, {km: r.painel - ant.painel, desde: ant}); ant = r; }
+    else if (r.km) { m.set(r.id, {km: r.km}); ant = null; }
   }
   return m;
+}
+// Média exata: de um tanque cheio até o próximo tanque cheio. Tudo que foi colocado no
+// caminho (abastecimentos parciais ou sem km) soma nos litros. id -> {km, litros, custo, media, desde, n}.
+// (r.km é a distância digitada na primeira versão do programa.)
+function trechos(l) {
+  const m = new Map(); let ant = null, litros = 0, custo = 0, n = 0;
+  for (const r of porData(l)) {
+    litros += r.litros; custo += total(r); n++;
+    if (!r.cheio || (!r.painel && !r.km)) continue;
+    if (r.painel && ant) { const km = r.painel - ant.painel; m.set(r.id, {km, litros, custo, media: km / litros, desde: ant, n}); }
+    else if (r.km) m.set(r.id, {km: r.km, litros: r.litros, custo: total(r), media: r.km / r.litros, n: 1});
+    ant = r.painel ? r : null; litros = custo = n = 0;
+  }
+  return m;
+}
+// Média geral. Sem dois tanques cheios, estima com os abastecimentos parciais seguidos.
+function geral(l) {
+  const ts = [...trechos(l).values()];
+  if (ts.length) return {media: media(ts), custoKm: soma(ts, t => t.custo) / soma(ts, t => t.km), estimada: false};
+  // Só compara parcial com parcial: um tanque cheio no meio distorceria a estimativa.
+  let ant = null, km = 0, lt = 0, ct = 0, aL = 0, aC = 0;
+  for (const r of porData(l)) {
+    if (r.cheio) { ant = null; continue; }
+    aL += r.litros; aC += total(r);
+    if (!r.painel) continue;
+    if (ant) { km += r.painel - ant.painel; lt += aL; ct += aC; }
+    ant = r; aL = aC = 0;
+  }
+  return km > 0 ? {media: km / lt, custoKm: ct / km, estimada: true} : null;
 }
 // Média do conjunto = km somados ÷ litros somados (não é a média das médias).
 const media = ts => ts.length ? soma(ts, t => t.km) / soma(ts, t => t.litros) : null;
@@ -254,24 +284,25 @@ function perguntar(titulo, texto, sim, perigo, soOk) {
 }
 
 /* ---------- formulário ---------- */
-const lerForm = () => ({data: $("data").value, posto: $("posto").value.trim().replace(/\s+/g, " "), valor: numero($("valor").value), litros: numero($("litros").value), painel: numero($("painel").value, true)});
+const lerForm = () => ({data: $("data").value, posto: $("posto").value.trim().replace(/\s+/g, " "), valor: numero($("valor").value), litros: numero($("litros").value), painel: numero($("painel").value, true), cheio: $("cheio").checked ? true : $("parcial").checked ? false : null});
 // Simula o formulário dentro do histórico para achar os vizinhos e o trecho rodado.
 function simular(f) {
   const velho = regs.find(x => x.id === editando), id = editando || "_novo";
   const eu = {criado: Date.now(), ...velho, ...f, id, litros: f.litros > 0 ? f.litros : 0, valor: f.valor > 0 ? f.valor : 0, painel: f.painel > 0 ? f.painel : null};
   if (eu.painel) eu.km = null;
   const l = [...regs.filter(x => x.id !== id), eu], o = porData(l), i = o.indexOf(eu);
-  return {t: trechos(l).get(id), antes: o.slice(0, i).reverse().find(x => x.painel), depois: o.slice(i + 1).find(x => x.painel)};
+  return {t: trechos(l).get(id), rod: rodados(l).get(id), cheioAntes: o.slice(0, i).some(x => x.cheio && x.painel), antes: o.slice(0, i).reverse().find(x => x.painel), depois: o.slice(i + 1).find(x => x.painel)};
 }
 const kmBR = n => flex(n, 1) + " km";
 function visor() {
   const f = lerForm();
   $("v-total").textContent = reais(f.valor > 0 && f.litros > 0 ? f.valor * f.litros : 0);
-  const s = simular(f), t = s.t, ok = t && t.km > 0;
-  $("v-media").textContent = (ok && f.litros > 0 ? fmt(t.media) : "–") + " km/L";
-  $("km-dica").textContent = f.painel > 0 && ok ? "Rodou " + kmBR(t.km) + " desde " + dataBR(t.desde.data) + "."
+  const s = simular(f), t = f.cheio && s.t && s.t.km > 0 ? s.t : null, rod = f.painel > 0 && s.rod && s.rod.km > 0 ? s.rod : null;
+  $("v-media").textContent = f.cheio === false ? "Ao encher" : (t && f.litros > 0 ? fmt(t.media) : "–") + " km/L";
+  $("km-dica").textContent = t && t.n > 1 && f.painel > 0 ? "Desde o cheio de " + dataBR(t.desde.data).slice(0, 5) + ": " + kmBR(t.km) + " com " + flex(t.litros, 2) + " L."
+    : rod && rod.desde ? "Rodou " + kmBR(rod.km) + " desde " + dataBR(rod.desde.data) + "."
     : s.antes ? "Anterior: " + kmBR(s.antes.painel) + " em " + dataBR(s.antes.data) + "."
-    : "Este é o primeiro. A média começa no próximo.";
+    : "Este é o primeiro, o ponto de partida.";
 }
 function erro(id, msg) {
   const caixa = $(id).parentNode, p = caixa.nextElementSibling;
@@ -290,12 +321,12 @@ function editar(id) {
   $("data").value = r.data; $("posto").value = r.posto;
   const n = x => x.toLocaleString("pt-BR", {useGrouping: false, maximumFractionDigits: 6});
   $("valor").value = fmt(r.valor, Math.max(2, (String(r.valor).split(".")[1] || "").length));
-  $("litros").value = n(r.litros); $("painel").value = r.painel ? n(r.painel) : "";
+  $("litros").value = n(r.litros); $("painel").value = r.painel ? n(r.painel) : ""; $(r.cheio ? "cheio" : "parcial").checked = true;
   $("titulo-form").textContent = "Editar abastecimento"; $("titulo-form").classList.remove("novo");
   $("salvar").textContent = "Salvar"; $("cancelar").hidden = $("apagar").hidden = false;
   visor(); abrir("novo");
 }
-$("form").addEventListener("input", e => { if (CAMPOS.includes(e.target.id)) erro(e.target.id); visor(); });
+$("form").addEventListener("input", e => { const c = e.target.id === "parcial" ? "cheio" : e.target.id; if (CAMPOS.includes(c)) erro(c); visor(); });
 $("form").addEventListener("submit", async e => {
   e.preventDefault();
   const f = lerForm(), falhas = {};
@@ -308,12 +339,14 @@ $("form").addEventListener("submit", async e => {
   if (f.painel !== null && !(f.painel > 0)) falhas.painel = "Confira o km do painel";
   else if (f.painel && s.antes && s.antes.painel >= f.painel) falhas.painel = "Precisa ser maior que " + kmBR(s.antes.painel) + ", de " + dataBR(s.antes.data);
   else if (f.painel && s.depois && s.depois.painel <= f.painel) falhas.painel = "Precisa ser menor que " + kmBR(s.depois.painel) + ", de " + dataBR(s.depois.data);
+  if (f.cheio === null) falhas.cheio = "Escolha um";
   CAMPOS.forEach(c => erro(c, falhas[c]));
   const primeiro = CAMPOS.find(c => falhas[c]);
   if (primeiro) return $(primeiro).focus();
   if (!f.painel) {
-    if (!await perguntar("Salvar sem o km do painel?", "Este abastecimento fica sem média. Os litros dele entram na conta do próximo que tiver o km.", "Salvar assim")) return;
-  } else if (t && (t.media < 4 || t.media > 25) && !await perguntar("Confira os números", "Rodou " + kmBR(t.km) + " desde " + dataBR(t.desde.data) + ", e a média deu " + fmt(t.media) + " km/L, bem fora do comum. Confira o km do painel e os litros, e veja se faltou anotar algum abastecimento antes deste.", "Salvar assim")) return;
+    if (!await perguntar("Salvar sem o km do painel?", "Este abastecimento fica sem média. Os litros dele entram na conta do próximo tanque cheio.", "Salvar assim")) return;
+  } else if (s.rod && s.rod.desde && s.rod.km > 1000 && !(f.cheio && t) && !await perguntar("Confira o km", "Rodou " + kmBR(s.rod.km) + " desde " + dataBR(s.rod.desde.data) + ". Veja se o km do painel está certo e se faltou anotar algum abastecimento.", "Salvar assim")) return;
+  else if (f.cheio && t && (t.media < 4 || t.media > 25) && !await perguntar("Confira os números", "Rodou " + kmBR(t.km) + " desde " + dataBR(t.desde.data) + ", e a média deu " + fmt(t.media) + " km/L, bem fora do comum. Confira o km do painel e os litros, e veja se faltou anotar algum abastecimento antes deste.", "Salvar assim")) return;
   if (f.painel) f.km = null;
   // Reaproveita a grafia de um posto já cadastrado.
   const igual = regs.find(r => r.id !== editando && r.posto.toLocaleLowerCase("pt-BR") === f.posto.toLocaleLowerCase("pt-BR"));
@@ -335,8 +368,9 @@ $("apagar").onclick = async () => {
 /* ---------- telas ---------- */
 const VAZIO = t => `<div class="vazio"><p>${t}</p><button class="bt forte" data-ir="novo">Anotar abastecimento</button></div>`;
 function pintar() {
-  const l = ordem(), ts = trechos(l), m = media([...ts.values()]);
-  $("g-media").textContent = m ? fmt(m) : "–";
+  const l = ordem(), ts = trechos(l), rd = rodados(l), g = geral(l);
+  $("g-media").textContent = g ? fmt(g.media) : "–";
+  $("g-tipo").textContent = g && g.estimada ? "média estimada" : "média geral";
   $("qtd").textContent = l.length ? l.length + (l.length === 1 ? " abastecimento" : " abastecimentos") : "Km do painel ÷ litros";
   $("postos").innerHTML = [...new Set(l.map(r => r.posto))].map(p => `<option value="${esc(p)}">`).join("");
 
@@ -345,7 +379,7 @@ function pintar() {
   $("t-hist").innerHTML = "<h2>Histórico</h2>" + (!l.length ? VAZIO("Nenhum abastecimento anotado ainda.") : meses.map(ym => {
     const d = l.filter(r => r.data.startsWith(ym));
     return `<div class="mes">${nomeMes(ym)}<span>${reais(soma(d, total))}</span></div><ul class="lista">` + d.map(r =>
-      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${ts.has(r.id) ? `<small>Rodou ${kmBR(ts.get(r.id).km)}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em>` : "<small>sem média</small>"}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
+      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${rd.has(r.id) ? `<small>Rodou ${kmBR(rd.get(r.id).km)}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
   }).join("") + '<p class="dica" style="margin-top:10px">Toque em um abastecimento para editar ou apagar.</p>');
 
   // Resumo
@@ -356,10 +390,10 @@ function pintar() {
     const lin = (a, b, s) => `<div class="lin"><span>${a}${s ? `<small>${s}</small>` : ""}</span><b>${b}</b></div>`;
     if (c.length) {
       const ult = c.slice(0, 7).reverse(), max = Math.max(...ult.map(r => r.media));
-      h += '<div class="barras" role="group" aria-label="Média em km/L dos últimos abastecimentos">' + ult.map(r => { const v = r.media; return `<div><b>${fmt(v, 1)}</b><i style="height:${Math.max(4, v / max * 90)}px"></i><small>${r.data.slice(8)}/${r.data.slice(5, 7)}</small></div>`; }).join("") + '</div><p class="dica">km/L nos últimos abastecimentos</p>';
-      const o = [...c].sort((a, b) => b.media - a.media), mel = o[0], pio = o[o.length - 1];
-      h += '<h3>No geral</h3><div class="quadro">' + lin("Média geral", fmt(m) + " km/L") + (c.length > 1 ? lin("Melhor média", fmt(mel.media) + " km/L", dataBR(mel.data)) + lin("Pior média", fmt(pio.media) + " km/L", dataBR(pio.data)) : "") + lin("Custo por km", reais(soma(c, r => r.custo) / soma(c, r => r.km))) + lin("Km rodados", flex(soma(c, r => r.km), 1) + " km") + lin("Total gasto", reais(soma(l, total)), flex(soma(l, r => r.litros), 2) + " litros") + "</div>";
-    } else h += '<div class="vazio"><p style="margin:0">A média aparece no próximo abastecimento, quando houver dois km do painel para comparar.</p></div>';
+      h += '<div class="barras" role="group" aria-label="Média em km/L dos últimos tanques cheios">' + ult.map(r => `<div><b>${fmt(r.media, 1)}</b><i style="height:${Math.max(4, r.media / max * 90)}px"></i><small>${r.data.slice(8)}/${r.data.slice(5, 7)}</small></div>`).join("") + '</div><p class="dica">km/L de um tanque cheio até o outro</p>';
+    } else h += `<div class="vazio"><p style="margin:0">${g ? "A média ainda é uma estimativa. Ela fica exata quando houver dois tanques cheios com o km do painel." : "A média aparece no segundo tanque cheio com o km do painel. Só com parciais, o programa mostra uma estimativa."}</p></div>`;
+    const o = [...c].sort((a, b) => b.media - a.media), mel = o[0], pio = o[o.length - 1], kmT = soma([...rd.values()], x => x.km);
+    h += '<h3>No geral</h3><div class="quadro">' + (g ? lin(g.estimada ? "Média estimada" : "Média geral", fmt(g.media) + " km/L") : "") + (c.length > 1 ? lin("Melhor média", fmt(mel.media) + " km/L", dataBR(mel.data)) + lin("Pior média", fmt(pio.media) + " km/L", dataBR(pio.data)) : "") + (g ? lin(g.estimada ? "Custo por km (estimado)" : "Custo por km", reais(g.custoKm)) : "") + (kmT ? lin("Km rodados", kmBR(kmT)) : "") + lin("Total gasto", reais(soma(l, total)), flex(soma(l, r => r.litros), 2) + " litros") + "</div>";
     const ym = hoje().slice(0, 7), d = l.filter(r => r.data.startsWith(ym)), mm = media(c.filter(r => r.data.startsWith(ym)));
     h += `<h3>${nomeMes(ym)}</h3><div class="quadro">` + lin("Gasto", reais(soma(d, total))) + lin("Litros", flex(soma(d, r => r.litros), 2) + " L") + lin("Média", mm ? fmt(mm) + " km/L" : "–") + "</div>";
     const ps = [...new Set(l.map(r => r.posto))].map(p => { const x = l.filter(r => r.posto === p); return {p, n: x.length, u: x[0], v: soma(x, total) / soma(x, r => r.litros)}; }).sort((a, b) => a.v - b.v);
@@ -384,12 +418,12 @@ function baixar(nome, conteudo, tipo) {
   const a = document.createElement("a"), u = URL.createObjectURL(new Blob([conteudo], {type: tipo}));
   a.href = u; a.download = nome; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(u), 5000);
 }
-$("exportar").onclick = () => regs.length ? baixar("copia_consumo_" + hoje() + ".json", JSON.stringify({programa: "meu-consumo", versao: 2, registros: regs}, null, 2), "application/json") : avisar("Ainda não há dados para guardar");
+$("exportar").onclick = () => regs.length ? baixar("copia_consumo_" + hoje() + ".json", JSON.stringify({programa: "meu-consumo", versao: 3, registros: regs}, null, 2), "application/json") : avisar("Ainda não há dados para guardar");
 $("csv").onclick = () => {
   if (!regs.length) return avisar("Ainda não há dados para baixar");
   const t = s => '"' + (/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"', n = (x, c) => x.toFixed(c).replace(".", ",");
-  const ts = trechos(regs), linhas = ordem().reverse().map(r => [dataBR(r.data), t(r.posto), n(r.valor, 3), n(r.litros, 3), r.painel ? n(r.painel, 1) : "", ts.has(r.id) ? n(ts.get(r.id).km, 1) : "", n(total(r), 2), ts.has(r.id) ? n(ts.get(r.id).media, 2) : ""].join(";"));
-  baixar("consumo_" + hoje() + ".csv", "\ufeffData;Posto;Valor do litro;Litros;Km do painel;Km rodados;Total pago;km/L\r\n" + linhas.join("\r\n"), "text/csv;charset=utf-8");
+  const ts = trechos(regs), rd = rodados(regs), linhas = ordem().reverse().map(r => [dataBR(r.data), t(r.posto), n(r.valor, 3), n(r.litros, 3), r.painel ? n(r.painel, 1) : "", rd.has(r.id) ? n(rd.get(r.id).km, 1) : "", r.cheio ? "Cheio" : "Parcial", n(total(r), 2), ts.has(r.id) ? n(ts.get(r.id).media, 2) : ""].join(";"));
+  baixar("consumo_" + hoje() + ".csv", "\ufeffData;Posto;Valor do litro;Litros;Km do painel;Km rodados;Tanque;Total pago;km/L\r\n" + linhas.join("\r\n"), "text/csv;charset=utf-8");
 };
 $("importar").onclick = () => $("arquivo").click();
 $("arquivo").onchange = async e => {
