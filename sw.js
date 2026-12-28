@@ -1,7 +1,7 @@
 // Funciona sem internet. O GitHub Actions troca VERSAO_LOCAL pelo código do commit,
 // então cada publicação nova atualiza o programa sozinha.
 const PREFIXO = "meu-consumo-";
-const CACHE = PREFIXO + "5-VERSAO_LOCAL";
+const CACHE = PREFIXO + "6-VERSAO_LOCAL";
 const ARQUIVOS = ["./", "manifest.webmanifest", "icon-180.png", "icon-192.png", "icon-512.png"];
 
 self.addEventListener("install", e => {

@@ -236,16 +236,18 @@ function rodados(l) {
   return m;
 }
 // Média exata: de um tanque cheio até o próximo tanque cheio. Tudo que foi colocado no
-// caminho (abastecimentos parciais ou sem km) soma nos litros. id -> {km, litros, custo, media, desde, n}.
+// caminho (abastecimentos parciais ou sem km) soma nos litros. id -> {km, litros, custo, media, desde, n, postos}.
+// postos = de onde veio a gasolina gasta no trecho: o tanque cheio inicial e os parciais do
+// caminho. O posto que fecha o trecho não conta, porque a gasolina dele ainda não foi usada.
 // (r.km é a distância digitada na primeira versão do programa.)
 function trechos(l) {
-  const m = new Map(); let ant = null, litros = 0, custo = 0, n = 0;
+  const m = new Map(); let ant = null, litros = 0, custo = 0, n = 0, de = [];
   for (const r of porData(l)) {
     litros += r.litros; custo += total(r); n++;
-    if (!r.cheio || (!r.painel && !r.km)) continue;
-    if (r.painel && ant) { const km = r.painel - ant.painel; m.set(r.id, {km, litros, custo, media: km / litros, desde: ant, n}); }
+    if (!r.cheio || (!r.painel && !r.km)) { de.push(r.posto); continue; }
+    if (r.painel && ant) { const km = r.painel - ant.painel; m.set(r.id, {km, litros, custo, media: km / litros, desde: ant, n, postos: [...new Set(de)]}); }
     else if (r.km) m.set(r.id, {km: r.km, litros: r.litros, custo: total(r), media: r.km / r.litros, n: 1});
-    ant = r.painel ? r : null; litros = custo = n = 0;
+    ant = r.painel ? r : null; litros = custo = n = 0; de = [r.posto];
   }
   return m;
 }
@@ -379,7 +381,7 @@ function pintar() {
   $("t-hist").innerHTML = "<h2>Histórico</h2>" + (!l.length ? VAZIO("Nenhum abastecimento anotado ainda.") : meses.map(ym => {
     const d = l.filter(r => r.data.startsWith(ym));
     return `<div class="mes">${nomeMes(ym)}<span>${reais(soma(d, total))}</span></div><ul class="lista">` + d.map(r =>
-      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${rd.has(r.id) ? `<small>Rodou ${kmBR(rd.get(r.id).km)}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
+      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${rd.has(r.id) ? `<small>Rodou ${kmBR(rd.get(r.id).km)}</small>` : ""}${ts.has(r.id) && ts.get(r.id).postos ? `<small>Gasolina usada: ${esc(ts.get(r.id).postos.join(" + "))}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
   }).join("") + '<p class="dica" style="margin-top:10px">Toque em um abastecimento para editar ou apagar.</p>');
 
   // Resumo
@@ -396,8 +398,11 @@ function pintar() {
     h += '<h3>No geral</h3><div class="quadro">' + (g ? lin(g.estimada ? "Média estimada" : "Média geral", fmt(g.media) + " km/L") : "") + (c.length > 1 ? lin("Melhor média", fmt(mel.media) + " km/L", dataBR(mel.data)) + lin("Pior média", fmt(pio.media) + " km/L", dataBR(pio.data)) : "") + (g ? lin(g.estimada ? "Custo por km (estimado)" : "Custo por km", reais(g.custoKm)) : "") + (kmT ? lin("Km rodados", kmBR(kmT)) : "") + lin("Total gasto", reais(soma(l, total)), flex(soma(l, r => r.litros), 2) + " litros") + "</div>";
     const ym = hoje().slice(0, 7), d = l.filter(r => r.data.startsWith(ym)), mm = media(c.filter(r => r.data.startsWith(ym)));
     h += `<h3>${nomeMes(ym)}</h3><div class="quadro">` + lin("Gasto", reais(soma(d, total))) + lin("Litros", flex(soma(d, r => r.litros), 2) + " L") + lin("Média", mm ? fmt(mm) + " km/L" : "–") + "</div>";
-    const ps = [...new Set(l.map(r => r.posto))].map(p => { const x = l.filter(r => r.posto === p); return {p, n: x.length, u: x[0], v: soma(x, total) / soma(x, r => r.litros)}; }).sort((a, b) => a.v - b.v);
-    h += '<h3>Preço médio por posto</h3><div class="quadro">' + ps.map(x => lin(esc(x.p), reais(x.v), `Último: ${reais(x.u.valor)} em ${dataBR(x.u.data)}`)).join("") + "</div>";
+    const ps = [...new Set(l.map(r => r.posto))].map(p => {
+      const x = l.filter(r => r.posto === p);
+      return {p, u: x[0], v: soma(x, total) / soma(x, r => r.litros), m: media(c.filter(t => t.postos && t.postos.length === 1 && t.postos[0] === p))};
+    }).sort((a, b) => (b.m || 0) - (a.m || 0) || a.v - b.v);
+    h += '<h3>Consumo médio por posto</h3><div class="quadro">' + ps.map(x => lin(esc(x.p), x.m ? fmt(x.m) + " km/L" : "– km/L", `Preço médio: ${reais(x.v)}<br>Último: ${reais(x.u.valor)} em ${dataBR(x.u.data)}`)).join("") + '</div><p class="dica">A média do posto sai quando você enche o tanque nele e enche de novo depois, em qualquer posto. Se misturar gasolina de postos diferentes no caminho, o trecho não entra aqui, só na média geral.</p>';
   }
   $("t-resumo").innerHTML = h;
 }
