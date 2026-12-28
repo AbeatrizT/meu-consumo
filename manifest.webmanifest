@@ -3,7 +3,7 @@
   "short_name": "Meu Consumo",
   "description": "Consumo médio de gasolina, com histórico de abastecimentos.",
   "lang": "pt-BR",
-  "id": "./",
+  "id": "/meu-consumo/",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
