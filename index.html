@@ -85,8 +85,6 @@ input::placeholder{color:#74857e;font-weight:400;opacity:1}
 .item>span:first-child{min-width:0}
 .item strong{display:block;font-weight:600;overflow-wrap:anywhere}
 .item small{display:block;font-size:14px;color:var(--suave)}
-.item .mp{display:inline-block;margin:3px 0;padding:2px 8px;border-radius:6px;background:#ffe9ab;color:var(--verde);font-size:14px;font-weight:600}
-.item .mp.sem{background:var(--fundo);color:var(--suave);font-weight:400}
 .item .dir{text-align:right;flex:none;white-space:nowrap}
 .item .dir b{font:700 24px/1.05 var(--num)}
 .item .dir em{font:600 15px/1 var(--num)}
@@ -142,7 +140,7 @@ dialog .acoes .bt{flex:1}
         <p class="dica todo" id="km-dica" aria-live="polite"></p>
         <div class="visor" aria-live="polite">
           <div><span>Total pago</span><b id="v-total">R$ 0,00</b></div>
-          <div><span>Média</span><b id="v-media">– km/L</b></div>
+          <div><span>Tanque anterior</span><b id="v-media">– km/L</b></div>
         </div>
         <div class="acoes">
           <button type="button" class="bt" id="cancelar" hidden>Cancelar</button>
@@ -251,6 +249,12 @@ function trechos(l) {
     else if (r.km) m.set(r.id, {km: r.km, litros: r.litros, custo: total(r), media: r.km / r.litros, n: 1});
     ant = r.painel ? r : null; litros = custo = n = 0; de = [r.posto];
   }
+  return m;
+}
+// O mesmo trecho, mas ligado ao abastecimento que abriu o tanque: quanto aquela gasolina rendeu.
+function rendimento(ts) {
+  const m = new Map();
+  for (const [id, t] of ts) m.set(t.desde ? t.desde.id : id, t);
   return m;
 }
 // Média de um posto: só os trechos em que toda a gasolina gasta veio dele.
@@ -381,26 +385,29 @@ function pintar() {
   $("postos").innerHTML = [...new Set(l.map(r => r.posto))].map(p => `<option value="${esc(p)}">`).join("");
 
   // Histórico
-  const mp = new Map([...new Set(l.map(r => r.posto))].map(p => [p, mediaPosto(p, ts)]));
+  const rend = rendimento(ts), aberto = l.find(r => r.cheio && r.painel);
   const meses = [...new Set(l.map(r => r.data.slice(0, 7)))];
   $("t-hist").innerHTML = "<h2>Histórico</h2>" + (!l.length ? VAZIO("Nenhum abastecimento anotado ainda.") : meses.map(ym => {
     const d = l.filter(r => r.data.startsWith(ym));
     return `<div class="mes">${nomeMes(ym)}<span>${reais(soma(d, total))}</span></div><ul class="lista">` + d.map(r =>
-      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><span class="mp${mp.get(r.posto) ? "" : " sem"}">${mp.get(r.posto) ? "Média do posto: " + fmt(mp.get(r.posto)) + " km/L" : "Posto ainda sem média"}</span><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}${rd.has(r.id) ? ` · rodou ${kmBR(rd.get(r.id).km)}` : ""}</small>${ts.has(r.id) && ts.get(r.id).postos ? `<small>Gasolina usada: ${esc(ts.get(r.id).postos.join(" + "))}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em><small>neste trecho</small>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
-  }).join("") + '<p class="dica" style="margin-top:10px">Toque em um abastecimento para editar ou apagar.</p>');
+{
+        const t = rend.get(r.id);
+        return `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${t ? `<small>Rodou ${kmBR(t.km)} e gastou ${flex(t.litros, 2)} L</small>` : ""}${t && t.postos && t.postos.length > 1 ? `<small>Misturado: ${esc(t.postos.join(" + "))}</small>` : ""}</span><span class="dir">${t ? `<b>${fmt(t.media)}</b> <em>km/L</em>` : `<small>${!r.cheio ? "parcial" : r === aberto ? "tanque em uso" : "tanque cheio"}</small>`}<small>${reais(total(r))}</small></span></button></li>`;
+      }).join("") + "</ul>";
+  }).join("") + '<p class="dica" style="margin-top:10px">O consumo de cada posto aparece quando você enche o tanque de novo. Toque em um abastecimento para editar ou apagar.</p>');
 
   // Resumo
-  const c = l.filter(r => ts.has(r.id)).map(r => ({data: r.data, ...ts.get(r.id)}));
+  const c = l.filter(r => ts.has(r.id)).map(r => ({data: r.data, ini: (ts.get(r.id).desde || r).data, de: (ts.get(r.id).postos || [r.posto]).join(" + "), ...ts.get(r.id)}));
   let h = "<h2>Resumo</h2>";
   if (!l.length) h += VAZIO("O resumo aparece depois do primeiro abastecimento.");
   else {
     const lin = (a, b, s) => `<div class="lin"><span>${a}${s ? `<small>${s}</small>` : ""}</span><b>${b}</b></div>`;
     if (c.length) {
       const ult = c.slice(0, 7).reverse(), max = Math.max(...ult.map(r => r.media));
-      h += '<div class="barras" role="group" aria-label="Média em km/L dos últimos tanques cheios">' + ult.map(r => `<div><b>${fmt(r.media, 1)}</b><i style="height:${Math.max(4, r.media / max * 90)}px"></i><small>${r.data.slice(8)}/${r.data.slice(5, 7)}</small></div>`).join("") + '</div><p class="dica">km/L de um tanque cheio até o outro</p>';
+      h += '<div class="barras" role="group" aria-label="Média em km/L dos últimos tanques cheios">' + ult.map(r => `<div><b>${fmt(r.media, 1)}</b><i style="height:${Math.max(4, r.media / max * 90)}px"></i><small>${r.ini.slice(8)}/${r.ini.slice(5, 7)}</small></div>`).join("") + '</div><p class="dica">km/L de cada tanque, pela data em que foi enchido</p>';
     } else h += `<div class="vazio"><p style="margin:0">${g ? "A média ainda é uma estimativa. Ela fica exata quando houver dois tanques cheios com o km do painel." : "A média aparece no segundo tanque cheio com o km do painel. Só com parciais, o programa mostra uma estimativa."}</p></div>`;
     const o = [...c].sort((a, b) => b.media - a.media), mel = o[0], pio = o[o.length - 1], kmT = soma([...rd.values()], x => x.km);
-    h += '<h3>No geral</h3><div class="quadro">' + (g ? lin(g.estimada ? "Média estimada" : "Média geral", fmt(g.media) + " km/L") : "") + (c.length > 1 ? lin("Melhor média", fmt(mel.media) + " km/L", dataBR(mel.data)) + lin("Pior média", fmt(pio.media) + " km/L", dataBR(pio.data)) : "") + (g ? lin(g.estimada ? "Custo por km (estimado)" : "Custo por km", reais(g.custoKm)) : "") + (kmT ? lin("Km rodados", kmBR(kmT)) : "") + lin("Total gasto", reais(soma(l, total)), flex(soma(l, r => r.litros), 2) + " litros") + "</div>";
+    h += '<h3>No geral</h3><div class="quadro">' + (g ? lin(g.estimada ? "Média estimada" : "Média geral", fmt(g.media) + " km/L") : "") + (c.length > 1 ? lin("Melhor média", fmt(mel.media) + " km/L", esc(mel.de) + ", " + dataBR(mel.ini)) + lin("Pior média", fmt(pio.media) + " km/L", esc(pio.de) + ", " + dataBR(pio.ini)) : "") + (g ? lin(g.estimada ? "Custo por km (estimado)" : "Custo por km", reais(g.custoKm)) : "") + (kmT ? lin("Km rodados", kmBR(kmT)) : "") + lin("Total gasto", reais(soma(l, total)), flex(soma(l, r => r.litros), 2) + " litros") + "</div>";
     const ym = hoje().slice(0, 7), d = l.filter(r => r.data.startsWith(ym)), mm = media(c.filter(r => r.data.startsWith(ym)));
     h += `<h3>${nomeMes(ym)}</h3><div class="quadro">` + lin("Gasto", reais(soma(d, total))) + lin("Litros", flex(soma(d, r => r.litros), 2) + " L") + lin("Média", mm ? fmt(mm) + " km/L" : "–") + "</div>";
     const ps = [...new Set(l.map(r => r.posto))].map(p => {
@@ -432,8 +439,8 @@ $("exportar").onclick = () => regs.length ? baixar("copia_consumo_" + hoje() + "
 $("csv").onclick = () => {
   if (!regs.length) return avisar("Ainda não há dados para baixar");
   const t = s => '"' + (/^[=+\-@]/.test(s) ? "'" : "") + s.replace(/"/g, '""') + '"', n = (x, c) => x.toFixed(c).replace(".", ",");
-  const ts = trechos(regs), rd = rodados(regs), linhas = ordem().reverse().map(r => [dataBR(r.data), t(r.posto), n(r.valor, 3), n(r.litros, 3), r.painel ? n(r.painel, 1) : "", rd.has(r.id) ? n(rd.get(r.id).km, 1) : "", r.cheio ? "Cheio" : "Parcial", n(total(r), 2), ts.has(r.id) ? n(ts.get(r.id).media, 2) : ""].join(";"));
-  baixar("consumo_" + hoje() + ".csv", "\ufeffData;Posto;Valor do litro;Litros;Km do painel;Km rodados;Tanque;Total pago;km/L\r\n" + linhas.join("\r\n"), "text/csv;charset=utf-8");
+  const ts = trechos(regs), rend = rendimento(ts), linhas = ordem().reverse().map(r => [dataBR(r.data), t(r.posto), n(r.valor, 3), n(r.litros, 3), r.painel ? n(r.painel, 1) : "", r.cheio ? "Cheio" : "Parcial", n(total(r), 2), ...(rend.has(r.id) ? [n(rend.get(r.id).km, 1), n(rend.get(r.id).litros, 2), n(rend.get(r.id).media, 2)] : ["", "", ""])].join(";"));
+  baixar("consumo_" + hoje() + ".csv", "\ufeffData;Posto;Valor do litro;Litros;Km do painel;Tanque;Total pago;Km rodados com o tanque;Litros gastos;km/L\r\n" + linhas.join("\r\n"), "text/csv;charset=utf-8");
 };
 $("importar").onclick = () => $("arquivo").click();
 $("arquivo").onchange = async e => {
