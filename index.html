@@ -85,6 +85,8 @@ input::placeholder{color:#74857e;font-weight:400;opacity:1}
 .item>span:first-child{min-width:0}
 .item strong{display:block;font-weight:600;overflow-wrap:anywhere}
 .item small{display:block;font-size:14px;color:var(--suave)}
+.item .mp{display:inline-block;margin:3px 0;padding:2px 8px;border-radius:6px;background:#ffe9ab;color:var(--verde);font-size:14px;font-weight:600}
+.item .mp.sem{background:var(--fundo);color:var(--suave);font-weight:400}
 .item .dir{text-align:right;flex:none;white-space:nowrap}
 .item .dir b{font:700 24px/1.05 var(--num)}
 .item .dir em{font:600 15px/1 var(--num)}
@@ -251,6 +253,8 @@ function trechos(l) {
   }
   return m;
 }
+// Média de um posto: só os trechos em que toda a gasolina gasta veio dele.
+const mediaPosto = (p, ts) => media([...ts.values()].filter(t => t.postos && t.postos.length === 1 && t.postos[0] === p));
 // Média geral. Sem dois tanques cheios, estima com os abastecimentos parciais seguidos.
 function geral(l) {
   const ts = [...trechos(l).values()];
@@ -377,11 +381,12 @@ function pintar() {
   $("postos").innerHTML = [...new Set(l.map(r => r.posto))].map(p => `<option value="${esc(p)}">`).join("");
 
   // Histórico
+  const mp = new Map([...new Set(l.map(r => r.posto))].map(p => [p, mediaPosto(p, ts)]));
   const meses = [...new Set(l.map(r => r.data.slice(0, 7)))];
   $("t-hist").innerHTML = "<h2>Histórico</h2>" + (!l.length ? VAZIO("Nenhum abastecimento anotado ainda.") : meses.map(ym => {
     const d = l.filter(r => r.data.startsWith(ym));
     return `<div class="mes">${nomeMes(ym)}<span>${reais(soma(d, total))}</span></div><ul class="lista">` + d.map(r =>
-      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}</small>${rd.has(r.id) ? `<small>Rodou ${kmBR(rd.get(r.id).km)}</small>` : ""}${ts.has(r.id) && ts.get(r.id).postos ? `<small>Gasolina usada: ${esc(ts.get(r.id).postos.join(" + "))}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
+      `<li><button class="item" data-ed="${esc(r.id)}"><span><strong>${esc(r.posto)}</strong><span class="mp${mp.get(r.posto) ? "" : " sem"}">${mp.get(r.posto) ? "Média do posto: " + fmt(mp.get(r.posto)) + " km/L" : "Posto ainda sem média"}</span><small>${dataBR(r.data)}${r.painel ? " · " + kmBR(r.painel) : ""}</small><small>${flex(r.litros, 3)} L × ${reais(r.valor)}${rd.has(r.id) ? ` · rodou ${kmBR(rd.get(r.id).km)}` : ""}</small>${ts.has(r.id) && ts.get(r.id).postos ? `<small>Gasolina usada: ${esc(ts.get(r.id).postos.join(" + "))}</small>` : ""}</span><span class="dir">${ts.has(r.id) ? `<b>${fmt(ts.get(r.id).media)}</b> <em>km/L</em><small>neste trecho</small>` : `<small>${r.cheio ? "tanque cheio" : "parcial"}</small>`}<small>${reais(total(r))}</small></span></button></li>`).join("") + "</ul>";
   }).join("") + '<p class="dica" style="margin-top:10px">Toque em um abastecimento para editar ou apagar.</p>');
 
   // Resumo
@@ -400,7 +405,7 @@ function pintar() {
     h += `<h3>${nomeMes(ym)}</h3><div class="quadro">` + lin("Gasto", reais(soma(d, total))) + lin("Litros", flex(soma(d, r => r.litros), 2) + " L") + lin("Média", mm ? fmt(mm) + " km/L" : "–") + "</div>";
     const ps = [...new Set(l.map(r => r.posto))].map(p => {
       const x = l.filter(r => r.posto === p);
-      return {p, u: x[0], v: soma(x, total) / soma(x, r => r.litros), m: media(c.filter(t => t.postos && t.postos.length === 1 && t.postos[0] === p))};
+      return {p, u: x[0], v: soma(x, total) / soma(x, r => r.litros), m: mediaPosto(p, ts)};
     }).sort((a, b) => (b.m || 0) - (a.m || 0) || a.v - b.v);
     h += '<h3>Consumo médio por posto</h3><div class="quadro">' + ps.map(x => lin(esc(x.p), x.m ? fmt(x.m) + " km/L" : "– km/L", `Preço médio: ${reais(x.v)}<br>Último: ${reais(x.u.valor)} em ${dataBR(x.u.data)}`)).join("") + '</div><p class="dica">A média do posto sai quando você enche o tanque nele e enche de novo depois, em qualquer posto. Se misturar gasolina de postos diferentes no caminho, o trecho não entra aqui, só na média geral.</p>';
   }
@@ -454,7 +459,14 @@ if (!instalado && /iphone|ipad/i.test(navigator.userAgent) && location.protocol 
   $("c-instalar").hidden = false; $("instalar").hidden = true;
   $("inst-txt").textContent = "No Safari, toque em Compartilhar e depois em Adicionar à Tela de Início. Faça isso antes de começar a anotar: no iPhone, o programa instalado guarda os dados separado do Safari.";
 }
-if ("serviceWorker" in navigator && location.protocol.startsWith("http")) navigator.serviceWorker.register("sw.js").catch(() => {});
+if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
+  // Procura versão nova ao abrir e sempre que o app volta para a tela. Quando ela chega,
+  // recarrega sozinho, menos se houver algo digitado: aí espera a próxima volta ao app.
+  let tinha = !!navigator.serviceWorker.controller, nova = false;
+  const trocar = () => { if (nova && !editando && !$("dlg").open && !["posto", "valor", "litros", "painel"].some(c => $(c).value)) location.reload(); };
+  navigator.serviceWorker.addEventListener("controllerchange", () => { if (tinha) { nova = true; trocar(); } tinha = true; });
+  navigator.serviceWorker.register("sw.js").then(reg => document.addEventListener("visibilitychange", () => { if (!document.hidden) { trocar(); reg.update().catch(() => {}); } })).catch(() => {});
+}
 // Se outra aba salvar algo, esta tela acompanha.
 addEventListener("storage", e => { if (e.key === CHAVE) { regs = carregar(); pintar(); } });
 // App deixado aberto de um dia para o outro: atualiza a data se nada foi digitado.
